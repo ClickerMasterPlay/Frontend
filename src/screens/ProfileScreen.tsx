@@ -19,6 +19,7 @@ export function ProfileScreen({ onBack, onLogout }: ProfileScreenProps) {
   const { t, settings } = useSettings();
   const {
     stones,
+    resources,
     blocksBroken,
     power,
     owned,
@@ -26,6 +27,7 @@ export function ProfileScreen({ onBack, onLogout }: ProfileScreenProps) {
     upgrades,
     active,
     equippedToolCode,
+    cityClickBonus,
   } = useWallet();
   const { session, status, busy, error, login, register, logout } = useSession();
   const [email, setEmail] = useState("");
@@ -37,7 +39,10 @@ export function ProfileScreen({ onBack, onLogout }: ProfileScreenProps) {
   const online = status === "online" && Boolean(session);
   const clickPower = online
     ? Math.round(
-        serverClickPower * toolMultiplierFor(upgrades, active, equippedToolCode) * 100,
+        serverClickPower *
+          toolMultiplierFor(upgrades, active, equippedToolCode) *
+          (1 + cityClickBonus / 100) *
+          100,
       ) / 100
     : power;
   const name = session?.displayName || t("guestName");
@@ -64,6 +69,13 @@ export function ProfileScreen({ onBack, onLogout }: ProfileScreenProps) {
             <p className="profile__name">{name}</p>
             <p className="profile__mode">{mode}</p>
             <ul className="profile__stats">
+              <li>
+                <span>{t("statDiamonds")}</span>
+                <span className="res-inline">
+                  <ResourceIcon kind="diamond" size={26} />
+                  {formatStones(resources.diamond ?? 0, settings.language === "ru")}
+                </span>
+              </li>
               <li>
                 <span>{t("statStones")}</span>
                 <span className="res-inline">

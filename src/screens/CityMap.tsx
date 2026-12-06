@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { buildCityBuilding, collectCity, fetchCity } from "../api/backend";
+import { BackendError } from "../api/client";
+import type { CityBuilding, CityPayload } from "../api/types";
 import { ResourceIcon } from "../components/ResourceIcon";
 import {
+  CITY_BUILDINGS,
   PLOTS,
   isPlotOpen,
   isPlotOwned,
@@ -11,7 +15,9 @@ import {
   type PlotId,
 } from "../game/cityMap";
 import { formatStones } from "../game/levels";
+import { useSession } from "../session/SessionContext";
 import { useSettings } from "../settings/SettingsContext";
+import { useWallet } from "../wallet/WalletContext";
 import { FOG_REV, renderCloudFog, renderIsland } from "./cloudFog";
 import "./CityMap.css";
 
@@ -48,22 +54,99 @@ function payFor(plot: Plot, stones: number, diamonds: number): PayKind {
   return "poor";
 }
 
+function shortPrice(value: number, comma: boolean): string {
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000;
+    const text = Number.isInteger(millions) ? String(millions) : millions.toFixed(1);
+    return comma ? `${text.replace(".", ",")} млн` : `${text}M`;
+  }
+  return formatStones(value, comma);
+}
+
+function effectLine(
+  building: CityBuilding,
+  comma: boolean,
+  label: (key: "mapPerSec" | "mapDiamondsPerDay" | "mapForgeEffect" | "mapBonus" | "mapDone") => string,
+): string {
+  const effect = building.effect;
+  if (effect.type === "CREDIT_INCOME") {
+    return `${formatStones(effect.creditsPerHour / 3600, comma)} ${label("mapPerSec")}`;
+  }
+  if (effect.type === "DIAMOND_INCOME") {
+    return `${effect.diamondsPerDay} ${label("mapDiamondsPerDay")}`;
+  }
+  if (effect.type === "TOOL_GRANT") {
+    return label("mapForgeEffect");
+  }
+  if (effect.type === "CLICK_BONUS") {
+    return label("mapBonus");
+  }
+  return label("mapDone");
+}
+
 export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMapProps) {
   const { t, settings } = useSettings();
+  const { session, status } = useSession();
+  const { applyBalance, noteCityBonus, refreshInventory } = useWallet();
+  const serverMode = status === "online" && Boolean(session);
+  const [city, setCity] = useState<CityPayload | null>(null);
+  const [cityNote, setCityNote] = useState<string | null>(null);
+  const buildKeys = useRef(new Map<string, string>());
   const [owned, setOwned] = useState<PlotId[]>(() => ownedPlotIds());
-  const [selectedId, setSelectedId] = useState<PlotId | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [buying, setBuying] = useState(false);
   const comma = settings.language === "ru";
   const nextLevel = nextFogLevel(stoneIndex);
+
+  useEffect(() => {
+    if (!serverMode || !session) {
+      setCity(null);
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      void fetchCity(session.userId)
+        .then((payload) => {
+          if (cancelled) {
+            return;
+          }
+          setCity(payload);
+          noteCityBonus(payload.clickDamageBonusPercent);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setCityNote(t("mapError"));
+          }
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [noteCityBonus, serverMode, session, t]);
   const selected = selectedId ? PLOTS.find((plot) => plot.id === selectedId) ?? null : null;
   const openPlots = PLOTS.filter((plot) => isPlotOpen(plot, stoneIndex));
-  const fogGone = nextLevel === null;
-  const openKey = openPlots.map((plot) => plot.id).join(".");
+  const serverPins = CITY_BUILDINGS.flatMap((spot) => {
+    const building = city?.buildings.find((item) => item.code === spot.code);
+    if (!building || building.status === "LOCKED") {
+      return [];
+    }
+    return [{ ...spot, building }];
+  });
+  const fogSpots = serverMode
+    ? serverPins.length > 0
+      ? serverPins.map((pin) => ({ id: pin.code, x: pin.x, y: pin.y }))
+      : [{ id: "gray_house", x: 14, y: 57 }]
+    : openPlots;
+  const fogGone = serverMode ? Boolean(city?.completed) : nextLevel === null;
+  const openKey = fogSpots.map((plot) => plot.id).join(".");
   const artRef = useRef<HTMLImageElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
-  const plotsRef = useRef(openPlots);
-  plotsRef.current = openPlots;
+  const plotsRef = useRef(fogSpots);
+  plotsRef.current = fogSpots;
   const [fogUrl, setFogUrl] = useState<string | null>(null);
   const [islandUrl, setIslandUrl] = useState<string | null>(null);
   const [view, setView] = useState<LiveView>({ x: 0, y: 0, scale: 1 });
@@ -281,6 +364,7 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
         setIslandUrl(island);
       }
       if (fogGone) {
+        setFogUrl(null);
         return;
       }
       const url = renderCloudFog(artRef.current, plotsRef.current);
@@ -313,6 +397,65 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, selectedId]);
+
+  const selectedBuilding = serverPins.find((pin) => pin.code === selectedId)?.building ?? null;
+  const selectedSpot = serverPins.find((pin) => pin.code === selectedId) ?? null;
+  const incomeBuilt = city?.buildings.some(
+    (building) => building.status === "BUILT" && (building.effect.type === "CREDIT_INCOME" || building.effect.type === "DIAMOND_INCOME"),
+  ) ?? false;
+
+  const build = async (code: string) => {
+    if (!session || buying) {
+      return;
+    }
+    setBuying(true);
+    setCityNote(null);
+    const key = buildKeys.current.get(code) ?? crypto.randomUUID();
+    buildKeys.current.set(code, key);
+    try {
+      const result = await buildCityBuilding(session.userId, code, key);
+      buildKeys.current.delete(code);
+      setCity(result.city);
+      applyBalance(result.balance);
+      noteCityBonus(result.city.clickDamageBonusPercent);
+      if (result.grantedToolCode) {
+        await refreshInventory();
+      }
+    } catch (err) {
+      const errorCode = err instanceof BackendError ? err.code : "";
+      if (errorCode === "INSUFFICIENT_FUNDS") {
+        setCityNote(t("mapNeed"));
+      } else if (errorCode === "CITY_BUILDING_LOCKED") {
+        setCityNote(t("mapLocked"));
+      } else if (errorCode === "CITY_BUILDING_ALREADY_BUILT") {
+        const fresh = await fetchCity(session.userId).catch(() => null);
+        if (fresh) {
+          setCity(fresh);
+        }
+      } else {
+        setCityNote(t("mapError"));
+      }
+    } finally {
+      setBuying(false);
+    }
+  };
+
+  const collect = async () => {
+    if (!session || buying) {
+      return;
+    }
+    setBuying(true);
+    setCityNote(null);
+    try {
+      const result = await collectCity(session.userId);
+      setCity(result.city);
+      applyBalance(result.balance);
+    } catch {
+      setCityNote(t("mapError"));
+    } finally {
+      setBuying(false);
+    }
+  };
 
   const buy = (plot: Plot) => {
     if (buying || isPlotOwned(plot.id) || !isPlotOpen(plot, stoneIndex)) {
@@ -363,36 +506,70 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
           <img className="city__fog" src={fogUrl} alt="" draggable={false} />
         ) : null}
         <div className="city__pins">
-          {openPlots.map((plot) => {
-            const mine = owned.includes(plot.id);
-            const on = selectedId === plot.id;
-            return (
-              <button
-                key={plot.id}
-                type="button"
-                className={on ? "city__pin city__pin--on" : "city__pin"}
-                style={{ left: `${plot.x}%`, top: `${plot.y}%`, zIndex: on ? 4 : 2 }}
-                aria-pressed={on}
-                aria-label={mine ? `${t(plot.titleKey)}, ${t("mapMining")}` : t(plot.titleKey)}
-                title={t(plot.titleKey)}
-                onClick={() => setSelectedId(plot.id)}
-              >
-                {mine ? <span className="city__live" /> : (
-                  <span className="city__chip">
-                    <ResourceIcon kind="stone" size={14} />
-                    {plot.stone}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {serverMode
+            ? serverPins.map((pin) => {
+                const on = selectedId === pin.code;
+                const built = pin.building.status === "BUILT";
+                return (
+                  <button
+                    key={pin.code}
+                    type="button"
+                    className={on ? "city__pin city__pin--on" : "city__pin"}
+                    style={{ left: `${pin.x}%`, top: `${pin.y}%`, zIndex: on ? 4 : 2 }}
+                    aria-pressed={on}
+                    aria-label={t(pin.titleKey)}
+                    title={t(pin.titleKey)}
+                    onClick={() => setSelectedId(pin.code)}
+                  >
+                    {built ? <span className="city__live" /> : (
+                      <span className="city__chip">
+                        <ResourceIcon kind="stone" size={14} />
+                        {shortPrice(pin.building.costCredits, comma)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            : openPlots.map((plot) => {
+                const mine = owned.includes(plot.id);
+                const on = selectedId === plot.id;
+                return (
+                  <button
+                    key={plot.id}
+                    type="button"
+                    className={on ? "city__pin city__pin--on" : "city__pin"}
+                    style={{ left: `${plot.x}%`, top: `${plot.y}%`, zIndex: on ? 4 : 2 }}
+                    aria-pressed={on}
+                    aria-label={mine ? `${t(plot.titleKey)}, ${t("mapMining")}` : t(plot.titleKey)}
+                    title={t(plot.titleKey)}
+                    onClick={() => setSelectedId(plot.id)}
+                  >
+                    {mine ? <span className="city__live" /> : (
+                      <span className="city__chip">
+                        <ResourceIcon kind="stone" size={14} />
+                        {plot.stone}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
         </div>
-        {nextLevel !== null ? (
+        {!serverMode && nextLevel !== null ? (
           <p className="city__next">
             {t("mapNext")} {nextLevel}
           </p>
         ) : null}
-        {selected && isPlotOpen(selected, stoneIndex) ? (
+        {serverMode && selectedBuilding && selectedSpot ? (
+          <ServerCard
+            title={t(selectedSpot.titleKey)}
+            building={selectedBuilding}
+            comma={comma}
+            busy={buying}
+            note={cityNote}
+            onBuild={() => void build(selectedBuilding.code)}
+          />
+        ) : null}
+        {!serverMode && selected && isPlotOpen(selected, stoneIndex) ? (
           <PlotCard
             plot={selected}
             owned={owned.includes(selected.id)}
@@ -404,7 +581,75 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
           />
         ) : null}
       </div>
+      {serverMode && incomeBuilt ? (
+        <button
+          type="button"
+          className="city__collect"
+          disabled={buying}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => void collect()}
+        >
+          {t("mapCollect")}
+          {city && city.collectableCredits > 0 ? ` +${formatStones(city.collectableCredits, comma)}` : ""}
+          {city && city.collectableDiamonds > 0 ? ` +${city.collectableDiamonds}` : ""}
+        </button>
+      ) : null}
     </div>
+  );
+}
+
+function ServerCard({
+  title,
+  building,
+  comma,
+  busy,
+  note,
+  onBuild,
+}: {
+  title: string;
+  building: CityBuilding;
+  comma: boolean;
+  busy: boolean;
+  note: string | null;
+  onBuild: () => void;
+}) {
+  const { t } = useSettings();
+  const built = building.status === "BUILT";
+  const line = effectLine(building, comma, t);
+  return (
+    <section className="city__card" aria-label={title}>
+      <h2 className="city__name">{title}</h2>
+      <p className="city__rate">
+        {built ? t("mapBuilt") : t("mapWill")} {line}
+      </p>
+      {built ? null : (
+        <>
+          <p className="city__price">
+            <ResourceIcon kind="stone" size={18} />
+            <span>{formatStones(building.costCredits, comma)}</span>
+            {building.costDiamonds > 0 ? (
+              <>
+                <span className="city__or">{t("mapAnd")}</span>
+                <ResourceIcon kind="diamond" size={18} />
+                <span>{building.costDiamonds}</span>
+              </>
+            ) : null}
+          </p>
+          {!building.canBuild ? (
+            <p className="city__need">
+              {building.missingCredits > 0 || building.missingDiamonds > 0 ? t("mapNeed") : t("mapLocked")}
+            </p>
+          ) : null}
+          {note ? <p className="city__need">{note}</p> : null}
+          <button type="button" className="city__buy" disabled={busy || !building.canBuild} onClick={onBuild}>
+            {t("mapBuy")}
+            <ResourceIcon kind="stone" size={18} />
+            <span>{formatStones(building.costCredits, comma)}</span>
+          </button>
+        </>
+      )}
+      {built && note ? <p className="city__need">{note}</p> : null}
+    </section>
   );
 }
 

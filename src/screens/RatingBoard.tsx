@@ -6,7 +6,9 @@ import {
   fetchPendingFriends,
   inviteFriend,
   refreshLeaderboard,
+  rejectFriend,
 } from "../api/backend";
+import { BackendError } from "../api/client";
 import type { FriendPayload, LeaderboardEntry, LeaderboardPayload } from "../api/types";
 import { formatStones } from "../game/levels";
 import { useSession } from "../session/SessionContext";
@@ -76,7 +78,7 @@ export function RatingBoard() {
   const [pending, setPending] = useState<FriendPayload[]>([]);
   const [friendCount, setFriendCount] = useState(0);
   const [error, setError] = useState(false);
-  const [inviteError, setInviteError] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState("");
   const russian = settings.language === "ru";
@@ -139,20 +141,40 @@ export function RatingBoard() {
     if (!session || !email.trim()) {
       return;
     }
-    setInviteError(false);
+    setInviteError(null);
     try {
       await inviteFriend(session.userId, email.trim());
       setEmail("");
-    } catch {
-      setInviteError(true);
+    } catch (err) {
+      const code = err instanceof BackendError ? err.code : "";
+      if (code === "INVITATION_ALREADY_SENT") {
+        setInviteError(t("friendsAlreadySent"));
+        return;
+      }
+      if (code === "INVITATION_ALREADY_RECEIVED") {
+        setInviteError(t("friendsAlreadyReceived"));
+        return;
+      }
+      if (code === "ALREADY_FRIENDS") {
+        setInviteError(t("friendsAlreadyFriends"));
+        return;
+      }
+      if (code === "FRIEND_BLOCKED") {
+        setInviteError(t("friendsBlocked"));
+        return;
+      }
+      setInviteError(t("friendsError"));
     }
   };
+
+  const inviterOf = (row: FriendPayload) =>
+    row.friendId === session?.userId ? row.userId : row.friendId;
 
   const accept = async (row: FriendPayload) => {
     if (!session) {
       return;
     }
-    const inviterId = row.friendId === session.userId ? row.userId : row.friendId;
+    const inviterId = inviterOf(row);
     try {
       await acceptFriend(session.userId, inviterId);
       const [payload, invites] = await Promise.all([
@@ -163,7 +185,19 @@ export function RatingBoard() {
       setPending(invites);
       setFriendCount(payload.friendCount);
     } catch {
-      setInviteError(true);
+      setInviteError(t("friendsError"));
+    }
+  };
+
+  const decline = async (row: FriendPayload) => {
+    if (!session) {
+      return;
+    }
+    try {
+      await rejectFriend(session.userId, inviterOf(row));
+      setPending((current) => current.filter((item) => item.id !== row.id));
+    } catch {
+      setInviteError(t("friendsError"));
     }
   };
 
@@ -207,7 +241,7 @@ export function RatingBoard() {
             />
             <button type="submit">{t("friendsInvite")}</button>
           </form>
-          {inviteError ? <p className="game__friend-error">{t("friendsError")}</p> : null}
+          {inviteError ? <p className="game__friend-error">{inviteError}</p> : null}
           {pending.length > 0 ? (
             <>
               <p className="quest-row__meta">{t("friendsPending")}</p>
@@ -221,9 +255,14 @@ export function RatingBoard() {
                         t("guestName"),
                       )}
                     </span>
-                    <button type="button" className="friend-accept" onClick={() => void accept(row)}>
-                      {t("friendsAccept")}
-                    </button>
+                    <span className="friend-actions">
+                      <button type="button" className="friend-accept" onClick={() => void accept(row)}>
+                        {t("friendsAccept")}
+                      </button>
+                      <button type="button" className="friend-decline" onClick={() => void decline(row)}>
+                        {t("friendsDecline")}
+                      </button>
+                    </span>
                   </li>
                 ))}
               </ul>

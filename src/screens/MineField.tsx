@@ -40,6 +40,7 @@ export function MineField({ onBreak }: MineFieldProps) {
     active,
     upgrades,
     equippedToolCode,
+    cityClickBonus,
   } = useWallet();
   const [block, setBlock] = useState<BlockState>(DEFAULT_BLOCK);
   const [hit, setHit] = useState(false);
@@ -174,6 +175,7 @@ export function MineField({ onBreak }: MineFieldProps) {
           maxHp: block.maxHp,
           toolMultiplier: toolMultiplierFor(upgrades, active, equippedToolCode),
           clickPower: serverClickPower,
+          cityBonusPercent: cityClickBonus,
         })
       : clickReward(stoneIndex) * power;
     spawnFloaterAtClient(

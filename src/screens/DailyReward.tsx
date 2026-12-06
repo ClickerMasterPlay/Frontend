@@ -175,7 +175,7 @@ function CalendarIcon() {
 
 export function DailyRewardControl() {
   const { session, status } = useSession();
-  const { replaceResources } = useWallet();
+  const { applyBalance, replaceResources } = useWallet();
   const { t } = useSettings();
   const [reward, setReward] = useState<DailyRewardStatus | null>(null);
   const [open, setOpen] = useState(false);
@@ -230,7 +230,11 @@ export function DailyRewardControl() {
     const key = claimKey(userId);
     void claimDailyReward(userId, key)
       .then((result) => {
-        replaceResources(result.resources);
+        if (result.balance) {
+          applyBalance(result.balance);
+        } else {
+          replaceResources(result.resources);
+        }
         noteDailyClaim(userId, serverDate);
         clearClaimKey(userId);
         prompted.current = true;
@@ -252,7 +256,13 @@ export function DailyRewardControl() {
           clearClaimKey(userId);
           noteDailyClaim(userId, serverDate);
           void fetchProgress(userId)
-            .then((progress) => replaceResources(progress.resources))
+            .then((progress) =>
+              applyBalance({
+                credits: progress.credits,
+                diamonds: progress.diamonds,
+                resources: progress.resources,
+              }),
+            )
             .catch(() => undefined);
           void fetchDailyRewardStatus(userId)
             .then((next) => {

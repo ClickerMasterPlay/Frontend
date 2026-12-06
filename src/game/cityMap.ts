@@ -23,6 +23,22 @@ export type Plot = {
   perDay: number;
 };
 
+/** Server building order placed on the existing island art. */
+export const CITY_BUILDINGS: readonly {
+  code: "gray_house" | "blue_house" | "tavern" | "forge" | "chapel" | "mill" | "castle";
+  titleKey: MessageKey;
+  x: number;
+  y: number;
+}[] = [
+  { code: "gray_house", titleKey: "mapGray", x: 14, y: 57 },
+  { code: "blue_house", titleKey: "mapBlue", x: 30, y: 56 },
+  { code: "tavern", titleKey: "mapTavern", x: 24, y: 80 },
+  { code: "forge", titleKey: "mapForge", x: 49, y: 70 },
+  { code: "chapel", titleKey: "mapChapel", x: 48, y: 41 },
+  { code: "mill", titleKey: "mapMill", x: 67, y: 68 },
+  { code: "castle", titleKey: "mapCastle", x: 49, y: 17 },
+];
+
 export const PLOTS: readonly Plot[] = [
   { id: "stone", titleKey: "mapStone", levels: 0, x: 14, y: 57, stone: 0, diamond: 0, perDay: 10 },
   { id: "blue", titleKey: "mapBlue", levels: 1, x: 30, y: 56, stone: 40, diamond: 1, perDay: 40 },

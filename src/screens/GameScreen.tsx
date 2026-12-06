@@ -156,7 +156,11 @@ export function GameScreen({ onSettings, onProfile }: GameScreenProps) {
             )}
           </button>
           <DailyRewardControl />
-          <p className="game__coins">
+          <p className="game__coins" aria-label={t("statDiamonds")}>
+            <ResourceIcon kind="diamond" size={34} />
+            <span>{formatStones(resources.diamond ?? 0, settings.language === "ru")}</span>
+          </p>
+          <p className="game__coins" aria-label={t("statStones")}>
             <ResourceIcon kind="stone" size={34} />
             <span>{formatStones(stones, settings.language === "ru")}</span>
           </p>

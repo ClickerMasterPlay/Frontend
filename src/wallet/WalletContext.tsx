@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -11,6 +12,7 @@ import {
   collectMachines,
   equipTool,
   fetchChallenges,
+  fetchCity,
   fetchInventory,
   fetchProgress,
   installMachine,
@@ -62,6 +64,10 @@ type WalletContextValue = {
   power: number;
   /** Backend clickPower used for credit formula: base * clickPower * tool. */
   serverClickPower: number;
+  /** 0 or 10. The chapel bonus is already inside server click credits. */
+  cityClickBonus: number;
+  noteCityBonus: (percent: number) => void;
+  refreshInventory: () => Promise<void>;
   quest: WalletState["quest"];
   challenges: ChallengeListPayload | null;
   buyUpgrade: (id: UpgradeId) => Promise<BuyResult>;
@@ -70,6 +76,8 @@ type WalletContextValue = {
   rewardMineLocal: (credits: number, resourceCode: string, amount: number) => void;
   /** Replace resource balances with the server map. Does not touch credits or quests. */
   replaceResources: (resources: Record<string, number>) => void;
+  /** Replace stones and diamonds with a server balance. Does not add the reward on top. */
+  applyBalance: (balance: { credits: number; diamonds: number; resources: Record<string, number> }) => void;
   rewardClick: (amount: number) => void;
   advanceStone: () => void;
   claimQuest: (index: number) => void;
@@ -105,14 +113,29 @@ function applyInventory(
     nextActive.add("click");
   }
   let equippedToolCode: string | null = null;
+  let hasCityPick = false;
 
   for (const tool of inventory.tools) {
+    if (tool.toolCode === "city_pickaxe") {
+      hasCityPick = true;
+      if (tool.equipped) {
+        for (const id of ["wood", "iron", "gold", "city_pickaxe"]) {
+          nextActive.delete(id);
+        }
+        nextActive.add("city_pickaxe");
+        equippedToolCode = "city_pickaxe";
+      }
+      continue;
+    }
     const upgrade = upgradeForProduct(tool.toolCode);
     if (!upgrade) {
       continue;
     }
     upgrades[upgrade] = Math.max(upgrades[upgrade], 1);
     if (tool.equipped) {
+      for (const id of ["wood", "iron", "gold", "city_pickaxe"]) {
+        nextActive.delete(id);
+      }
       nextActive.add(upgrade);
       equippedToolCode = upgrade;
     }
@@ -128,7 +151,7 @@ function applyInventory(
   return {
     ...current,
     upgrades,
-    owned: ownedIds(upgrades),
+    owned: hasCityPick ? [...ownedIds(upgrades), "city_pickaxe"] : ownedIds(upgrades),
     active: Array.from(nextActive),
     equippedToolCode,
   };
@@ -140,8 +163,19 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [challenges, setChallenges] = useState<ChallengeListPayload | null>(null);
   const [serverClickPower, setServerClickPower] = useState(1);
+  const [cityClickBonus, setCityClickBonus] = useState(0);
 
   const online = status === "online" && Boolean(session);
+  const noteCityBonus = useCallback((percent: number) => {
+    setCityClickBonus(Math.max(0, percent));
+  }, []);
+  const refreshInventory = useCallback(async () => {
+    if (!session) {
+      return;
+    }
+    const inventory = await fetchInventory(session.userId);
+    setWallet((current) => applyInventory(current, inventory, serverClickPower));
+  }, [serverClickPower, session]);
 
   useEffect(() => {
     setWallet(loadWallet());
@@ -199,14 +233,27 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       return;
     }
     setServerClickPower(Math.max(0.1, lastProgress.clickPower || 1));
-    setWallet((current) => ({
-      ...current,
-      coins: lastProgress.credits,
-      resources: lastProgress.resources,
-      equippedToolCode: lastProgress.equippedToolCode
-        ? upgradeForProduct(lastProgress.equippedToolCode) ?? null
-        : null,
-    }));
+    setWallet((current) => {
+      const equipped =
+        lastProgress.equippedToolCode === "city_pickaxe"
+          ? "city_pickaxe"
+          : lastProgress.equippedToolCode
+            ? upgradeForProduct(lastProgress.equippedToolCode)
+            : null;
+      const active =
+        equipped === "city_pickaxe"
+          ? [...current.active.filter((item) => item !== "wood" && item !== "iron" && item !== "gold"), "city_pickaxe"]
+          : current.active.filter((item) => item !== "city_pickaxe");
+      return {
+        ...current,
+        coins: lastProgress.credits,
+        resources: lastProgress.resources,
+        equippedToolCode: equipped,
+        active: equipped === "city_pickaxe" && !current.owned.includes("city_pickaxe")
+          ? [...active.filter((item) => item !== "city_pickaxe")]
+          : active,
+      };
+    });
   }, [lastProgress]);
 
   useEffect(() => {
@@ -217,15 +264,17 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const sync = async () => {
       try {
-        const [progress, inventory, challengeList] = await Promise.all([
+        const [progress, inventory, challengeList, city] = await Promise.all([
           fetchProgress(session.userId),
           fetchInventory(session.userId),
           fetchChallenges(session.userId),
+          fetchCity(session.userId).catch(() => null),
         ]);
         if (cancelled) {
           return;
         }
         setServerClickPower(Math.max(0.1, progress.clickPower || 1));
+        setCityClickBonus(city?.clickDamageBonusPercent ?? 0);
         setWallet((current) =>
           applyInventory(
             {
@@ -294,10 +343,72 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       upgrades: wallet.upgrades,
       power: strikePower(wallet.upgrades, wallet.active, wallet.equippedToolCode),
       serverClickPower,
+      cityClickBonus,
+      noteCityBonus,
+      refreshInventory,
       quest: wallet.quest,
       challenges,
       stoneIndex: wallet.stoneIndex,
       toggleActive: (productId) => {
+        if (productId === "city_pickaxe") {
+          if (!online || !session || !wallet.owned.includes("city_pickaxe")) {
+            return;
+          }
+          const on = wallet.active.includes("city_pickaxe");
+          const previousActive = wallet.active;
+          const previousEquipped = wallet.equippedToolCode;
+          setWallet((current) => {
+            if (on) {
+              return {
+                ...current,
+                active: current.active.filter((item) => item !== "city_pickaxe"),
+                equippedToolCode:
+                  current.equippedToolCode === "city_pickaxe" ? null : current.equippedToolCode,
+              };
+            }
+            return {
+              ...current,
+              active: [
+                ...current.active.filter(
+                  (item) => item !== "wood" && item !== "iron" && item !== "gold" && item !== "city_pickaxe",
+                ),
+                "city_pickaxe",
+              ],
+              equippedToolCode: "city_pickaxe",
+            };
+          });
+          void (on ? unequipTool(session.userId) : equipTool(session.userId, "city_pickaxe"))
+            .then((result) => {
+              const equipped =
+                result.equippedToolCode === "city_pickaxe"
+                  ? "city_pickaxe"
+                  : result.equippedToolCode
+                    ? upgradeForProduct(result.equippedToolCode)
+                    : null;
+              setWallet((current) => ({
+                ...current,
+                active: equipped
+                  ? [
+                      ...current.active.filter(
+                        (item) => item !== "wood" && item !== "iron" && item !== "gold" && item !== "city_pickaxe",
+                      ),
+                      equipped,
+                    ]
+                  : current.active.filter(
+                      (item) => item !== "wood" && item !== "iron" && item !== "gold" && item !== "city_pickaxe",
+                    ),
+                equippedToolCode: equipped,
+              }));
+            })
+            .catch(() => {
+              setWallet((current) => ({
+                ...current,
+                active: previousActive,
+                equippedToolCode: previousEquipped,
+              }));
+            });
+          return;
+        }
         if ((wallet.upgrades[productId as UpgradeId] ?? 0) < 1) {
           return;
         }
@@ -319,7 +430,10 @@ export function WalletProvider({ children }: { children: ReactNode }) {
               }
               return {
                 ...current,
-                active: [...current.active.filter((item) => !isPickaxe(item)), id],
+                active: [
+                  ...current.active.filter((item) => !isPickaxe(item) && item !== "city_pickaxe"),
+                  id,
+                ],
                 equippedToolCode: id,
               };
             }
@@ -352,10 +466,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
             void (on ? unequipTool(session.userId) : equipTool(session.userId, product.productId))
               .then((result) => {
                 setWallet((current) => {
-                  const equipped = result.equippedToolCode
-                    ? upgradeForProduct(result.equippedToolCode)
-                    : null;
-                  let active = current.active.filter((item) => !isPickaxe(item));
+                  const equipped =
+                    result.equippedToolCode === "city_pickaxe"
+                      ? "city_pickaxe"
+                      : result.equippedToolCode
+                        ? upgradeForProduct(result.equippedToolCode)
+                        : null;
+                  let active = current.active.filter(
+                    (item) => !isPickaxe(item) && item !== "city_pickaxe",
+                  );
                   if (equipped) {
                     active = [...active, equipped];
                   }
@@ -440,6 +559,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       },
       replaceResources: (resources) => {
         setWallet((current) => ({ ...current, resources }));
+      },
+      applyBalance: (balance) => {
+        setWallet((current) => ({
+          ...current,
+          coins: balance.credits,
+          resources: balance.resources,
+        }));
       },
       rewardMineLocal: (credits, resourceCode, amount) => {
         setWallet((current) => ({
@@ -687,7 +813,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         }));
       },
     }),
-    [challenges, online, serverClickPower, session, wallet],
+    [challenges, cityClickBonus, noteCityBonus, online, refreshInventory, serverClickPower, session, wallet],
   );
 
   return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>;

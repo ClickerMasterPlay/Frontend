@@ -10,11 +10,13 @@ import {
   createGuest,
   fetchProgress,
   loginAccount,
+  logoutAccount,
   registerAccount,
 } from "../api/backend";
 import { BackendError } from "../api/client";
 import type { AuthPayload, ProgressPayload } from "../api/types";
 import {
+  currentSession,
   loadSession,
   saveSession,
   sessionFromAuth,
@@ -48,7 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
 
   const applyAuth = (auth: AuthPayload) => {
-    const next = sessionFromAuth(auth);
+    const next = sessionFromAuth(auth, currentSession());
     setSession(next);
     saveSession(next);
     setLastAuth(auth);
@@ -70,7 +72,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setLastProgress(progress);
       })
       .catch((err: unknown) => {
-        if (err instanceof BackendError && err.code === "USER_NOT_FOUND") {
+        if (
+          err instanceof BackendError &&
+          (err.code === "USER_NOT_FOUND" || err.status === 401)
+        ) {
           saveSession(null);
           setSession(null);
         }
@@ -139,6 +144,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return true;
         }),
       logout: () => {
+        const refreshToken = currentSession()?.refreshToken;
+        if (refreshToken) {
+          void logoutAccount(refreshToken).catch(() => undefined);
+        }
         saveSession(null);
         setSession(null);
         setLastAuth(null);

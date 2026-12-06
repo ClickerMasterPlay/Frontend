@@ -20,6 +20,7 @@ const TOOL_MULTIPLIERS: Record<string, number> = {
   iron_pickaxe: 1.8,
   gold: 3.0,
   gold_pickaxe: 3.0,
+  city_pickaxe: 2,
 };
 
 /**
@@ -32,17 +33,20 @@ export function rewardPerClick(options: {
   maxHp: number;
   toolMultiplier: number;
   clickPower: number;
+  /** Chapel adds 10. The server applies the same factor once, before HP rounding. */
+  cityBonusPercent?: number;
 }): number {
   const rewardCredits = BLOCK_REWARD_CREDITS[options.blockType] ?? options.maxHp;
   const maxHp = Math.max(1, options.maxHp);
   const base = rewardCredits / maxHp;
   const clickPower = Math.max(0, options.clickPower);
   const tool = Math.max(0, options.toolMultiplier);
-  const value = base * clickPower * tool;
+  const city = 1 + Math.max(0, options.cityBonusPercent ?? 0) / 100;
+  const value = base * clickPower * tool * city;
   if (!Number.isFinite(value) || value < 0) {
     return 0;
   }
-  return Math.round(value * 10000) / 10000;
+  return value;
 }
 
 export function toolMultiplierFor(
@@ -51,6 +55,9 @@ export function toolMultiplierFor(
   equippedToolCode: string | null,
 ): number {
   // Backend GameService uses only equipped_tool_code — no active-list fallback.
+  if (equippedToolCode === "city_pickaxe") {
+    return TOOL_MULTIPLIERS.city_pickaxe;
+  }
   if (
     !equippedToolCode ||
     !isPickaxe(equippedToolCode) ||
@@ -65,5 +72,5 @@ export function batchClickCredits(clicks: number, perClick: number): number {
   if (clicks < 1 || perClick <= 0) {
     return 0;
   }
-  return Math.ceil(clicks * perClick);
+  return clicks * perClick;
 }

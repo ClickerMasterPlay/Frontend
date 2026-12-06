@@ -27,7 +27,7 @@ export function InventoryPanel({
     return {
       code,
       mark: upgrade ? "" : code.slice(0, 2).toUpperCase(),
-      label: upgrade ? t(upgradeTitleKey(upgrade)) : code,
+      label: upgrade ? t(upgradeTitleKey(upgrade)) : code === "city_pickaxe" ? t("invCityPick") : code,
       upgrade: upgrade as UpgradeId | null,
       on: active.includes(code),
     };
@@ -74,7 +74,7 @@ export function InventoryPanel({
               aria-pressed={interactive ? on : undefined}
               onClick={() => {
                 setPicked(index);
-                if (interactive && slot.upgrade && !locked) {
+                if (interactive && !locked && (slot.upgrade || slot.code === "city_pickaxe")) {
                   toggleActive(slot.code);
                 }
               }}

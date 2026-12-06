@@ -5,7 +5,11 @@ export type AuthPayload = {
   isGuest: boolean;
   displayName: string | null;
   credits: number;
+  diamonds: number;
   clickPower: number;
+  accessToken: string | null;
+  refreshToken: string | null;
+  expiresIn: number;
 };
 
 export type ProgressPayload = AuthPayload & {
@@ -22,6 +26,7 @@ export type CatalogItem = {
 
 export type BalancePayload = {
   credits: number;
+  diamonds: number;
   resources: Record<string, number>;
 };
 
@@ -36,7 +41,10 @@ export type DailyRewardStatus = {
 export type DailyRewardClaim = {
   cycleDay: number;
   grantedResources: Record<string, number>;
+  grantedCredits: number;
+  grantedDiamonds: number;
   resources: Record<string, number>;
+  balance: BalancePayload | null;
   nextCycleDay: number;
   nextAvailableAt: string;
 };
@@ -208,3 +216,60 @@ export const DEFAULT_BLOCK: BlockState = {
 
 export const CLICK_BATCH_LIMIT = 50;
 export const CLICK_RATE_MS = 2000;
+
+export type CityBuildingCode =
+  | "gray_house"
+  | "blue_house"
+  | "tavern"
+  | "forge"
+  | "chapel"
+  | "mill"
+  | "castle";
+
+export type CityBuildingStatus = "BUILT" | "AVAILABLE" | "LOCKED";
+
+export type CityEffect =
+  | { type: "CREDIT_INCOME"; creditsPerHour: number }
+  | { type: "DIAMOND_INCOME"; diamondsPerDay: number }
+  | { type: "TOOL_GRANT"; toolCode: string; toolMultiplier: number }
+  | { type: "CLICK_BONUS"; clickDamageBonusPercent: number }
+  | { type: "COMPLETION" };
+
+export type CityBuilding = {
+  code: CityBuildingCode;
+  order: number;
+  status: CityBuildingStatus;
+  costCredits: number;
+  costDiamonds: number;
+  canBuild: boolean;
+  missingCredits: number;
+  missingDiamonds: number;
+  effect: CityEffect;
+};
+
+export type CityPayload = {
+  completed: boolean;
+  builtCount: number;
+  nextBuildingCode: string | null;
+  balance: BalancePayload;
+  collectableCredits: number;
+  collectableDiamonds: number;
+  creditsPerHour: number;
+  diamondsPerDay: number;
+  clickDamageBonusPercent: number;
+  buildings: CityBuilding[];
+};
+
+export type CityBuildPayload = {
+  buildingCode: string;
+  grantedToolCode: string | null;
+  balance: BalancePayload;
+  city: CityPayload;
+};
+
+export type CityCollectPayload = {
+  collectedCredits: number;
+  collectedDiamonds: number;
+  balance: BalancePayload;
+  city: CityPayload;
+};

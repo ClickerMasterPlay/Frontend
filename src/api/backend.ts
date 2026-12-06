@@ -18,6 +18,13 @@ import type {
   MachineCollectionResult,
   MachineStateResult,
   ProductType,
+  CityBuildPayload,
+  CityBuilding,
+  CityBuildingCode,
+  CityBuildingStatus,
+  CityCollectPayload,
+  CityEffect,
+  CityPayload,
   DailyRewardClaim,
   DailyRewardStatus,
   ProgressPayload,
@@ -32,21 +39,60 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function parseAuth(raw: RawAuth): AuthPayload {
+  const resources = readResources(raw.resources);
   return {
     userId: String(raw.userId ?? ""),
     isGuest: readGuest(raw),
     displayName: typeof raw.displayName === "string" ? raw.displayName : null,
-    credits: readNumber(raw.credits),
+    credits: readDecimal(raw.credits),
+    diamonds: readDecimal(raw.diamonds, resources.diamond ?? 0),
     clickPower: readNumber(raw.clickPower, 1),
+    accessToken: typeof raw.accessToken === "string" ? raw.accessToken : null,
+    refreshToken: typeof raw.refreshToken === "string" ? raw.refreshToken : null,
+    expiresIn: readNumber(raw.expiresIn),
   };
+}
+
+function readDecimal(value: unknown, fallback = 0): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return fallback;
 }
 
 function parseBalance(value: unknown): BalancePayload {
   const raw = asRecord(value);
+  const resources = readResources(raw.resources);
+  const diamonds = readDecimal(raw.diamonds, resources.diamond ?? 0);
+  resources.diamond = diamonds;
   return {
-    credits: readNumber(raw.credits),
-    resources: readResources(raw.resources),
+    credits: readDecimal(raw.credits),
+    diamonds,
+    resources,
   };
+}
+
+function parseRewardMap(value: unknown): Record<string, number> {
+  const raw = asRecord(value);
+  if ("credits" in raw || "diamonds" in raw) {
+    const reward: Record<string, number> = {};
+    const credits = readNumber(raw.credits);
+    const diamonds = readNumber(raw.diamonds);
+    if (credits > 0) {
+      reward.stone = credits;
+    }
+    if (diamonds > 0) {
+      reward.diamond = diamonds;
+    }
+    return reward;
+  }
+  return readResources(value);
 }
 
 function parseBlock(value: unknown): BlockState {
@@ -60,13 +106,14 @@ function parseBlock(value: unknown): BlockState {
 }
 
 export async function createGuest(): Promise<AuthPayload> {
-  return parseAuth(await api<RawAuth>("/api/v1/auth/guest", { method: "POST" }));
+  return parseAuth(await api<RawAuth>("/api/v1/auth/guest", { method: "POST", skipAuth: true }));
 }
 
 export async function loginAccount(email: string, password: string): Promise<AuthPayload> {
   return parseAuth(
     await api<RawAuth>("/api/v1/auth/login", {
       method: "POST",
+      skipAuth: true,
       body: { email, password },
     }),
   );
@@ -89,9 +136,10 @@ export async function registerAccount(
 
 export async function fetchProgress(userId: string): Promise<ProgressPayload> {
   const raw = await api<RawAuth>("/api/v1/progress/me", { userId });
+  const auth = parseAuth(raw);
   return {
-    ...parseAuth(raw),
-    resources: readResources(raw.resources),
+    ...auth,
+    resources: { ...readResources(raw.resources), diamond: auth.diamonds },
     equippedToolCode: typeof raw.equippedToolCode === "string" ? raw.equippedToolCode : null,
   };
 }
@@ -177,9 +225,9 @@ function parseMachine(value: unknown): InventoryMachine | null {
   }
   return {
     machineCode: raw.machineCode,
-    resourceCode: typeof raw.resourceCode === "string" ? raw.resourceCode : "stone",
-    productionPerHour: readNumber(raw.productionPerHour),
-    collectableAmount: readNumber(raw.collectableAmount),
+    resourceCode: typeof raw.resourceCode === "string" ? raw.resourceCode : "credits",
+    productionPerHour: readNumber(raw.creditsPerHour ?? raw.productionPerHour),
+    collectableAmount: readNumber(raw.collectableCredits ?? raw.collectableAmount),
     installed: Boolean(raw.installed),
     installedAt: typeof raw.installedAt === "string" ? raw.installedAt : null,
     acquiredAt: typeof raw.acquiredAt === "string" ? raw.acquiredAt : null,
@@ -388,7 +436,7 @@ export async function fetchDailyRewardStatus(userId: string): Promise<DailyRewar
   return {
     available: raw.available === true,
     cycleDay: parseCycleDay(raw.cycleDay),
-    reward: readResources(raw.reward),
+    reward: parseRewardMap(raw.reward),
     serverDate: typeof raw.serverDate === "string" ? raw.serverDate : "",
     nextResetAt: typeof raw.nextResetAt === "string" ? raw.nextResetAt : "",
   };
@@ -403,10 +451,20 @@ export async function claimDailyReward(
     userId,
     idempotencyKey,
   });
+  const balance = raw.balance ? parseBalance(raw.balance) : null;
+  const grantedCredits = readNumber(raw.grantedCredits);
+  const grantedDiamonds = readNumber(raw.grantedDiamonds);
+  const grantedResources =
+    grantedCredits > 0 || grantedDiamonds > 0
+      ? parseRewardMap({ credits: grantedCredits, diamonds: grantedDiamonds })
+      : readResources(raw.grantedResources);
   return {
     cycleDay: parseCycleDay(raw.cycleDay),
-    grantedResources: readResources(raw.grantedResources),
-    resources: readResources(raw.resources),
+    grantedResources,
+    grantedCredits,
+    grantedDiamonds,
+    resources: balance ? balance.resources : readResources(raw.resources),
+    balance,
     nextCycleDay: parseCycleDay(raw.nextCycleDay),
     nextAvailableAt: typeof raw.nextAvailableAt === "string" ? raw.nextAvailableAt : "",
   };
@@ -449,6 +507,21 @@ export async function inviteFriend(userId: string, email: string): Promise<Frien
   return friend;
 }
 
+export async function rejectFriend(userId: string, inviterId: string): Promise<void> {
+  await api<RawAuth>(`/api/v1/friends/${inviterId}/reject`, {
+    method: "POST",
+    userId,
+  });
+}
+
+export async function logoutAccount(refreshToken: string): Promise<void> {
+  await api<RawAuth>("/api/v1/auth/logout", {
+    method: "POST",
+    skipAuth: true,
+    body: { refreshToken },
+  });
+}
+
 export async function acceptFriend(userId: string, inviterId: string): Promise<FriendPayload> {
   const raw = await api<RawAuth>(`/api/v1/friends/${inviterId}/accept`, {
     method: "POST",
@@ -488,4 +561,122 @@ export async function refreshLeaderboard(userId: string): Promise<void> {
     method: "POST",
     userId,
   });
+}
+
+const CITY_CODES = new Set<CityBuildingCode>([
+  "gray_house",
+  "blue_house",
+  "tavern",
+  "forge",
+  "chapel",
+  "mill",
+  "castle",
+]);
+
+function parseCityStatus(value: unknown): CityBuildingStatus {
+  if (value === "BUILT" || value === "AVAILABLE" || value === "LOCKED") {
+    return value;
+  }
+  return "LOCKED";
+}
+
+function parseCityEffect(value: unknown): CityEffect {
+  const raw = asRecord(value);
+  const type = typeof raw.type === "string" ? raw.type : "";
+  if (type === "CREDIT_INCOME") {
+    return { type, creditsPerHour: readNumber(raw.creditsPerHour) };
+  }
+  if (type === "DIAMOND_INCOME") {
+    return { type, diamondsPerDay: readNumber(raw.diamondsPerDay) };
+  }
+  if (type === "TOOL_GRANT") {
+    return {
+      type,
+      toolCode: typeof raw.toolCode === "string" ? raw.toolCode : "",
+      toolMultiplier: readDecimal(raw.toolMultiplier, 1),
+    };
+  }
+  if (type === "CLICK_BONUS") {
+    return { type, clickDamageBonusPercent: readNumber(raw.clickDamageBonusPercent) };
+  }
+  return { type: "COMPLETION" };
+}
+
+function parseCityBuilding(value: unknown): CityBuilding | null {
+  const raw = asRecord(value);
+  const code = typeof raw.code === "string" ? raw.code : "";
+  if (!CITY_CODES.has(code as CityBuildingCode)) {
+    return null;
+  }
+  const cost = asRecord(raw.cost);
+  const missing = asRecord(raw.missing);
+  return {
+    code: code as CityBuildingCode,
+    order: readNumber(raw.order),
+    status: parseCityStatus(raw.status),
+    costCredits: readDecimal(cost.credits),
+    costDiamonds: readNumber(cost.diamonds),
+    canBuild: Boolean(raw.canBuild),
+    missingCredits: readDecimal(missing.credits),
+    missingDiamonds: readNumber(missing.diamonds),
+    effect: parseCityEffect(raw.effect),
+  };
+}
+
+function parseCity(value: unknown): CityPayload {
+  const raw = asRecord(value);
+  const production = asRecord(raw.production);
+  const collectable = asRecord(raw.collectable);
+  const effects = asRecord(raw.effects);
+  const buildings = (Array.isArray(raw.buildings) ? raw.buildings : []).flatMap((item) => {
+    const building = parseCityBuilding(item);
+    return building ? [building] : [];
+  });
+  return {
+    completed: Boolean(raw.completed),
+    builtCount: readNumber(raw.builtCount),
+    nextBuildingCode: typeof raw.nextBuildingCode === "string" ? raw.nextBuildingCode : null,
+    balance: parseBalance(raw.balance),
+    collectableCredits: readDecimal(collectable.credits),
+    collectableDiamonds: readNumber(collectable.diamonds),
+    creditsPerHour: readNumber(production.creditsPerHour),
+    diamondsPerDay: readNumber(production.diamondsPerDay),
+    clickDamageBonusPercent: readNumber(effects.clickDamageBonusPercent),
+    buildings,
+  };
+}
+
+export async function fetchCity(userId: string): Promise<CityPayload> {
+  return parseCity(await api<RawAuth>("/api/v1/city", { userId }));
+}
+
+export async function buildCityBuilding(
+  userId: string,
+  buildingCode: string,
+  idempotencyKey: string,
+): Promise<CityBuildPayload> {
+  const raw = await api<RawAuth>(`/api/v1/city/buildings/${buildingCode}/build`, {
+    method: "POST",
+    userId,
+    idempotencyKey,
+  });
+  return {
+    buildingCode: String(raw.buildingCode ?? buildingCode),
+    grantedToolCode: typeof raw.grantedToolCode === "string" ? raw.grantedToolCode : null,
+    balance: parseBalance(raw.balance),
+    city: parseCity(raw.city),
+  };
+}
+
+export async function collectCity(userId: string): Promise<CityCollectPayload> {
+  const raw = await api<RawAuth>("/api/v1/city/collect", {
+    method: "POST",
+    userId,
+  });
+  return {
+    collectedCredits: readDecimal(raw.collectedCredits),
+    collectedDiamonds: readNumber(raw.collectedDiamonds),
+    balance: parseBalance(raw.balance),
+    city: parseCity(raw.city),
+  };
 }

@@ -24,7 +24,11 @@ export function ResourceStub() {
             return <div key={`empty-${index}`} className="res-stub__slot res-stub__slot--empty" />;
           }
           const upgrade = isUpgradeId(productId) ? productId : null;
-          const label = upgrade ? t(upgradeTitleKey(upgrade)) : productId;
+          const label = upgrade
+            ? t(upgradeTitleKey(upgrade))
+            : productId === "city_pickaxe"
+              ? t("invCityPick")
+              : productId;
           const locked = upgrade === "click";
           const on = locked || active.includes(productId);
           return (

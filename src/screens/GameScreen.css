@@ -448,9 +448,19 @@
   font-weight: 800;
 }
 
+.game__friend-pending .friend-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .game__friend-pending button.friend-accept {
   background: var(--btn);
   color: var(--btn-ink);
+}
+
+.game__friend-pending button.friend-decline {
+  background: #c4503a;
+  color: #fff8ee;
 }
 
 .game__friend-error {
