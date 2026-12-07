@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { buildCityBuilding, collectCity, fetchCity } from "../api/backend";
 import { BackendError } from "../api/client";
 import type { CityBuilding, CityPayload } from "../api/types";
@@ -6,6 +6,7 @@ import { ResourceIcon } from "../components/ResourceIcon";
 import {
   CITY_BUILDINGS,
   PLOTS,
+  WORLDS,
   isPlotOpen,
   isPlotOwned,
   nextFogLevel,
@@ -18,12 +19,17 @@ import { formatStones } from "../game/levels";
 import { useSession } from "../session/SessionContext";
 import { useSettings } from "../settings/SettingsContext";
 import { useWallet } from "../wallet/WalletContext";
-import { FOG_REV, renderCloudFog, renderIsland } from "./cloudFog";
+import { FOG_H, FOG_PAD_X, FOG_PAD_Y, FOG_REV, FOG_W, renderCloudFog, renderIsland } from "./cloudFog";
 import "./CityMap.css";
 
 const MIN_SCALE = 0.8;
 const MAX_SCALE = 3.6;
 const DRAG_SLOP = 8;
+const PHONE_FOCUS_SCALE = 2.8;
+
+function isPhoneMap() {
+  return window.matchMedia("(max-width: 900px)").matches;
+}
 
 type LiveView = { x: number; y: number; scale: number };
 
@@ -141,6 +147,7 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
       : [{ id: "gray_house", x: 14, y: 57 }]
     : openPlots;
   const fogGone = serverMode ? Boolean(city?.completed) : nextLevel === null;
+  const worldFinished = serverMode ? Boolean(city?.completed) : owned.includes("castle");
   const openKey = fogSpots.map((plot) => plot.id).join(".");
   const artRef = useRef<HTMLImageElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
@@ -153,6 +160,8 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
   const live = useRef<LiveView>(view);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const dragged = useRef(false);
+  const phoneFocused = useRef(false);
+  const bannerRef = useRef<HTMLParagraphElement>(null);
   const gesture = useRef({
     mode: "none" as "none" | "pan" | "pinch",
     startX: 0,
@@ -383,6 +392,63 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
     };
   }, [fogGone, openKey, FOG_REV]);
 
+  useLayoutEffect(() => {
+    if (phoneFocused.current || !isPhoneMap()) {
+      return;
+    }
+    if (serverMode && !city) {
+      return;
+    }
+    const spot = plotsRef.current[plotsRef.current.length - 1];
+    if (!spot) {
+      return;
+    }
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled || phoneFocused.current) {
+        return;
+      }
+      const node = viewRef.current;
+      const sheet = sheetRef.current;
+      if (!node || !sheet || sheet.offsetWidth < 8 || sheet.offsetHeight < 8) {
+        return;
+      }
+      phoneFocused.current = true;
+      const scale = PHONE_FOCUS_SCALE;
+      const dx = (spot.x / 100 - 0.5) * sheet.offsetWidth;
+      const dy = (spot.y / 100 - 0.5) * sheet.offsetHeight;
+      commit({ scale, x: -dx * scale, y: -dy * scale });
+    };
+    apply();
+    const frame = window.requestAnimationFrame(apply);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [serverMode, city, openKey]);
+
+  useLayoutEffect(() => {
+    const bar = document.querySelector<HTMLElement>(".game__top");
+    const root = viewRef.current;
+    if (!bar || !root) {
+      return;
+    }
+    const place = () => {
+      const top = `${Math.ceil(bar.getBoundingClientRect().bottom + 8)}px`;
+      root.querySelectorAll<HTMLElement>(".city__banner").forEach((node) => {
+        node.style.top = top;
+      });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(bar);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [nextLevel, serverMode, worldFinished]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") {
@@ -476,6 +542,7 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
     <div
       ref={viewRef}
       className="city"
+      data-ready={ready ? "1" : "0"}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -493,7 +560,10 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
         ref={sheetRef}
         className="city__sheet"
         data-ready={ready ? "1" : "0"}
-        style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
+        style={{
+          transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})`,
+          "--map-scale": view.scale,
+        } as CSSProperties}
       >
         <img ref={artRef} className="city__source" src="/map/village.jpg" alt="" />
         <img
@@ -503,7 +573,18 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
           draggable={false}
         />
         {fogUrl ? (
-          <img className="city__fog" src={fogUrl} alt="" draggable={false} />
+          <img
+            className="city__fog"
+            src={fogUrl}
+            alt=""
+            draggable={false}
+            style={{
+              left: `calc(100% * ${-FOG_PAD_X} / ${FOG_W})`,
+              top: `calc(100% * ${-FOG_PAD_Y} / ${FOG_H})`,
+              width: `calc(100% * ${FOG_W + FOG_PAD_X * 2} / ${FOG_W})`,
+              height: `calc(100% * ${FOG_H + FOG_PAD_Y * 2} / ${FOG_H})`,
+            }}
+          />
         ) : null}
         <div className="city__pins">
           {serverMode
@@ -521,7 +602,7 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
                     title={t(pin.titleKey)}
                     onClick={() => setSelectedId(pin.code)}
                   >
-                    {built ? <span className="city__live" /> : (
+                    {built ? <img className="city__coin" src="/icons/coin.png" alt="" draggable={false} /> : (
                       <span className="city__chip">
                         <ResourceIcon kind="stone" size={14} />
                         {shortPrice(pin.building.costCredits, comma)}
@@ -544,7 +625,7 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
                     title={t(plot.titleKey)}
                     onClick={() => setSelectedId(plot.id)}
                   >
-                    {mine ? <span className="city__live" /> : (
+                    {mine ? <img className="city__coin" src="/icons/coin.png" alt="" draggable={false} /> : (
                       <span className="city__chip">
                         <ResourceIcon kind="stone" size={14} />
                         {plot.stone}
@@ -554,33 +635,51 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
                 );
               })}
         </div>
-        {!serverMode && nextLevel !== null ? (
-          <p className="city__next">
-            {t("mapNext")} {nextLevel}
-          </p>
-        ) : null}
-        {serverMode && selectedBuilding && selectedSpot ? (
-          <ServerCard
-            title={t(selectedSpot.titleKey)}
-            building={selectedBuilding}
-            comma={comma}
-            busy={buying}
-            note={cityNote}
-            onBuild={() => void build(selectedBuilding.code)}
-          />
-        ) : null}
-        {!serverMode && selected && isPlotOpen(selected, stoneIndex) ? (
-          <PlotCard
-            plot={selected}
-            owned={owned.includes(selected.id)}
-            stones={stones}
-            diamonds={diamonds}
-            comma={comma}
-            busy={buying}
-            onBuy={() => buy(selected)}
-          />
-        ) : null}
       </div>
+      {serverMode && selectedBuilding && selectedSpot ? (
+        <ServerCard
+          title={t(selectedSpot.titleKey)}
+          building={selectedBuilding}
+          comma={comma}
+          busy={buying}
+          note={cityNote}
+          onBuild={() => void build(selectedBuilding.code)}
+        />
+      ) : null}
+      {!serverMode && selected && isPlotOpen(selected, stoneIndex) ? (
+        <PlotCard
+          plot={selected}
+          owned={owned.includes(selected.id)}
+          stones={stones}
+          diamonds={diamonds}
+          comma={comma}
+          busy={buying}
+          onBuy={() => buy(selected)}
+        />
+      ) : null}
+      {!serverMode && nextLevel !== null ? (
+        <p ref={bannerRef} className="city__next city__banner">
+          {t("mapNext")} {nextLevel}
+        </p>
+      ) : null}
+      {worldFinished ? (
+        <div className="city__soon city__banner" onPointerDown={(event) => event.stopPropagation()}>
+          <p className="city__soon-title">{t("mapSoon")}</p>
+          <div className="city__worlds">
+            {WORLDS.map((world) => (
+              <button
+                key={world.id}
+                type="button"
+                className={world.id === "village" ? "city__world city__world--on" : "city__world"}
+                aria-pressed={world.id === "village"}
+                disabled={!world.ready}
+              >
+                {t(world.titleKey)}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       {serverMode && incomeBuilt ? (
         <button
           type="button"
@@ -617,7 +716,11 @@ function ServerCard({
   const built = building.status === "BUILT";
   const line = effectLine(building, comma, t);
   return (
-    <section className="city__card" aria-label={title}>
+    <section
+      className="city__card"
+      aria-label={title}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
       <h2 className="city__name">{title}</h2>
       <p className="city__rate">
         {built ? t("mapBuilt") : t("mapWill")} {line}
@@ -675,7 +778,11 @@ function PlotCard({
   const rate = formatStones(plot.perDay, comma);
 
   return (
-    <section className="city__card" aria-label={t(plot.titleKey)}>
+    <section
+      className="city__card"
+      aria-label={t(plot.titleKey)}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
       <h2 className="city__name">{t(plot.titleKey)}</h2>
       <p className="city__rate">
         {owned ? t("mapMining") : t("mapWill")} {rate} {t("mapRate")}

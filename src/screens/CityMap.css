@@ -54,13 +54,11 @@
 }
 
 .city__sheet[data-ready="0"] .city__pins,
-.city__sheet[data-ready="0"] .city__next,
-.city__sheet[data-ready="0"] .city__collect,
-.city__sheet[data-ready="0"] .city__card {
+.city[data-ready="0"] .city__card,
+.city[data-ready="0"] .city__next {
   visibility: hidden;
 }
 
-.city__fog,
 .city__pins {
   position: absolute;
   inset: 0;
@@ -69,6 +67,7 @@
 }
 
 .city__fog {
+  position: absolute;
   pointer-events: none;
   image-rendering: pixelated;
 }
@@ -84,7 +83,8 @@
   padding: 0;
   border: 0;
   background: transparent;
-  transform: translate(-50%, -10%);
+  transform: translate(-50%, -10%) scale(calc(1 / var(--map-scale, 1)));
+  transform-origin: center center;
   cursor: pointer;
 }
 
@@ -94,18 +94,14 @@
   border-radius: 8px;
 }
 
-.city__live {
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--edge);
-  border-radius: 50%;
-  background: var(--gold);
-  box-shadow: 0 0 0 5px rgba(232, 180, 35, 0.38);
+.city__coin {
+  display: block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: none;
   animation: city-bob 1.3s ease-in-out infinite;
-}
-
-.city__pin--on .city__live {
-  box-shadow: 0 0 0 5px rgba(232, 180, 35, 0.7);
 }
 
 .city__chip {
@@ -163,24 +159,77 @@
 
 .city__next {
   position: absolute;
-  top: 12px;
+  top: calc(var(--hud-h, 52px) + 18px);
   left: 50%;
-  z-index: 7;
-  max-width: calc(100% - 24px);
+  z-index: 8;
+  width: max-content;
+  max-width: calc(100% - 16px);
   margin: 0;
-  padding: 8px 14px;
+  padding: 8px 12px;
   border: 3px solid var(--edge);
   border-radius: 10px;
   background: var(--paper);
   color: var(--ink);
-  font-size: clamp(12px, 1.7cqw, 18px);
+  font-size: clamp(12px, 3.5vw, 18px);
   font-weight: 800;
   line-height: 1.25;
   text-align: center;
-  white-space: nowrap;
+  white-space: normal;
   box-shadow: 3px 3px 0 var(--edge);
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+.city__soon {
+  position: absolute;
+  left: 50%;
+  z-index: 8;
+  width: min(280px, calc(100% - 16px));
+  margin: 0;
+  padding: 8px 10px;
+  border: 3px solid var(--edge);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: center;
+  box-shadow: 3px 3px 0 var(--edge);
+  transform: translateX(-50%);
+}
+
+.city__soon-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.city__worlds {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.city__world {
+  height: 32px;
+  padding: 0 12px;
+  border: 3px solid var(--edge);
+  border-radius: 8px;
+  background: var(--paper-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.city__world--on {
+  background: var(--gold);
+  cursor: default;
+}
+
+.city__world:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .city__card {
@@ -206,6 +255,7 @@
 .city__price,
 .city__need {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .city__name {
@@ -295,12 +345,38 @@
 
 @media (max-width: 800px) {
   .city__next {
-    top: 8px;
     padding: 6px 10px;
+    font-size: clamp(12px, 3.6vw, 16px);
   }
 
   .city__card {
-    bottom: 8px;
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    left: 8px;
+    width: auto;
+    max-height: min(168px, 34dvh);
     padding: 8px 10px;
+    transform: none;
+    overflow: auto;
+  }
+
+  .city__name {
+    font-size: 14px;
+  }
+
+  .city__rate,
+  .city__need {
+    font-size: 12px;
+  }
+
+  .city__price {
+    margin-top: 6px;
+    font-size: 13px;
+  }
+
+  .city__buy {
+    height: 32px;
+    margin-top: 6px;
+    font-size: 14px;
   }
 }

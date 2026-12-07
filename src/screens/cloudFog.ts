@@ -1,8 +1,17 @@
 const W = 384;
 const H = 288;
 const BLOCK = 2;
+// Room past the island so edge lobes finish as puffs instead of a straight crop.
+const PAD_X = 48;
+const PAD_Y = 20;
+const FW = W + PAD_X * 2;
+const FH = H + PAD_Y * 2;
 
-export const FOG_REV = 4;
+export const FOG_REV = 7;
+export const FOG_PAD_X = PAD_X;
+export const FOG_PAD_Y = PAD_Y;
+export const FOG_W = W;
+export const FOG_H = H;
 
 type RGB = [number, number, number];
 
@@ -102,10 +111,10 @@ function stamp(
   color: RGB,
   band: "all" | "top" | "belly" | "deep",
 ) {
-  const y0 = Math.max(0, Math.floor((cy - ry) / BLOCK) * BLOCK);
-  const y1 = Math.min(H - BLOCK, Math.ceil(cy + ry));
-  const x0 = Math.max(0, Math.floor((cx - rx) / BLOCK) * BLOCK);
-  const x1 = Math.min(W - BLOCK, Math.ceil(cx + rx));
+  const y0 = Math.floor((cy - ry) / BLOCK) * BLOCK;
+  const y1 = Math.ceil(cy + ry);
+  const x0 = Math.floor((cx - rx) / BLOCK) * BLOCK;
+  const x1 = Math.ceil(cx + rx);
   for (let y = y0; y <= y1; y += BLOCK) {
     const dy = (y + BLOCK * 0.5 - cy) / ry;
     if (band === "top" && dy > -0.02) {
@@ -125,12 +134,12 @@ function stamp(
       }
       for (let oy = 0; oy < BLOCK; oy += 1) {
         for (let ox = 0; ox < BLOCK; ox += 1) {
-          const px = x + ox;
-          const py = y + oy;
-          if (px >= W || py >= H) {
+          const px = x + ox + PAD_X;
+          const py = y + oy + PAD_Y;
+          if (px < 0 || py < 0 || px >= FW || py >= FH) {
             continue;
           }
-          const i = (py * W + px) * 4;
+          const i = (py * FW + px) * 4;
           data[i] = color[0];
           data[i + 1] = color[1];
           data[i + 2] = color[2];
@@ -198,7 +207,23 @@ function scatter(
         if (!lobeSits(land, x, y, rx, ry) || cleared(x, y, plots)) {
           continue;
         }
-        lobes.push({ x, y, rx, ry });
+        // Side lobes hang past the island so the silhouette is a puff, not a flat crop.
+        const edge = 72;
+        let drawX = x;
+        const hang = Math.min(rx * 0.5, 8 + rand() * 16);
+        if (x < edge) {
+          const t = (edge - x) / edge;
+          drawX = x - hang * t;
+        } else if (x > W - edge) {
+          const t = (x - (W - edge)) / edge;
+          drawX = x + hang * t;
+        }
+        lobes.push({
+          x: Math.round(drawX / BLOCK) * BLOCK,
+          y,
+          rx,
+          ry,
+        });
       }
     }
   }
@@ -211,13 +236,13 @@ function paint(land: Uint8Array, plots: readonly PlotSpot[]): string {
   lobes.sort((a, b) => a.y - b.y || a.x - b.x);
 
   const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = FW;
+  canvas.height = FH;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     return "";
   }
-  const image = ctx.createImageData(W, H);
+  const image = ctx.createImageData(FW, FH);
   const data = image.data;
   for (let i = 0; i < lobes.length; i += 1) {
     const lobe = lobes[i];

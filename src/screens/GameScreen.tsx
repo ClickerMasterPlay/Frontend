@@ -113,57 +113,63 @@ export function GameScreen({ onSettings, onProfile }: GameScreenProps) {
       ) : null}
 
       <div className="game__top">
-        <GearButton label={t("settings")} onClick={onSettings} />
-        <ProfileButton label={t("profile")} onClick={onProfile} />
-        <p className={status === "online" ? "game__link game__link--on game__status" : "game__link game__status"}>
-          {status === "online"
-            ? t("serverOnline")
-            : status === "checking"
-              ? t("connecting")
-              : t("serverOffline")}
-        </p>
-        <p className="game__link">{t("level")} {levelNumber(stoneIndex)}</p>
+        <div className="game__hud-start">
+          <GearButton label={t("settings")} onClick={onSettings} />
+          <ProfileButton label={t("profile")} onClick={onProfile} />
+          <p className={status === "online" ? "game__link game__link--on game__status" : "game__link game__status"}>
+            {status === "online"
+              ? t("serverOnline")
+              : status === "checking"
+                ? t("connecting")
+                : t("serverOffline")}
+          </p>
+          <p className="game__link">{t("level")} {levelNumber(stoneIndex)}</p>
+        </div>
         <div className="game__hud-end">
-          <button
-            type="button"
-            className="game__map"
-            aria-pressed={mapOpen}
-            aria-label={mapOpen ? t("close") : t("map")}
-            title={mapOpen ? t("close") : t("map")}
-            onClick={() => {
-              setMapOpen((open) => !open);
-              setTab(null);
-            }}
-          >
-            {mapOpen ? (
-              <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M3.1 4.3 4.3 3.1 8 6.8 11.7 3.1 12.9 4.3 9.2 8 12.9 11.7 11.7 12.9 8 9.2 4.3 12.9 3.1 11.7 6.8 8 3.1 4.3z"
-                />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
-                <path
-                  d="M1.2 3.4 5.4 2l5 2 4.4-1.4V12.6L10.4 14l-5-2-4.2 1.4V3.4z"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinejoin="round"
-                />
-                <path d="M5.4 2v10M10.4 4v10" fill="none" stroke="currentColor" strokeWidth="1.2" />
-              </svg>
-            )}
-          </button>
-          <DailyRewardControl />
-          <p className="game__coins" aria-label={t("statDiamonds")}>
-            <ResourceIcon kind="diamond" size={34} />
-            <span>{formatStones(resources.diamond ?? 0, settings.language === "ru")}</span>
-          </p>
-          <p className="game__coins" aria-label={t("statStones")}>
-            <ResourceIcon kind="stone" size={34} />
-            <span>{formatStones(stones, settings.language === "ru")}</span>
-          </p>
+          <div className="game__hud-tools">
+            <button
+              type="button"
+              className="game__map"
+              aria-pressed={mapOpen}
+              aria-label={mapOpen ? t("close") : t("map")}
+              title={mapOpen ? t("close") : t("map")}
+              onClick={() => {
+                setMapOpen((open) => !open);
+                setTab(null);
+              }}
+            >
+              {mapOpen ? (
+                <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M3.1 4.3 4.3 3.1 8 6.8 11.7 3.1 12.9 4.3 9.2 8 12.9 11.7 11.7 12.9 8 9.2 4.3 12.9 3.1 11.7 6.8 8 3.1 4.3z"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
+                  <path
+                    d="M1.2 3.4 5.4 2l5 2 4.4-1.4V12.6L10.4 14l-5-2-4.2 1.4V3.4z"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinejoin="round"
+                  />
+                  <path d="M5.4 2v10M10.4 4v10" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
+            </button>
+            <DailyRewardControl />
+          </div>
+          <div className="game__hud-coins">
+            <p className="game__coins" aria-label={t("statDiamonds")}>
+              <ResourceIcon kind="diamond" size={34} />
+              <span>{formatStones(resources.diamond ?? 0, settings.language === "ru")}</span>
+            </p>
+            <p className="game__coins" aria-label={t("statStones")}>
+              <ResourceIcon kind="stone" size={34} />
+              <span>{formatStones(stones, settings.language === "ru")}</span>
+            </p>
+          </div>
         </div>
       </div>
 
