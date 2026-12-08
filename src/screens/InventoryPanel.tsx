@@ -79,7 +79,13 @@ export function InventoryPanel({
                 }
               }}
             >
-              {slot.upgrade ? <PixelIcon kind={slot.upgrade} /> : <span>{slot.mark}</span>}
+              {slot.code === "city_pickaxe" ? (
+                <PixelIcon kind="city_pickaxe" />
+              ) : slot.upgrade ? (
+                <PixelIcon kind={slot.upgrade} />
+              ) : (
+                <span>{slot.mark}</span>
+              )}
             </button>
           );
         })}

@@ -23,14 +23,6 @@ export type Plot = {
   perDay: number;
 };
 
-/** Current village, then the global islands. Islands stay closed until that map exists. */
-export const WORLDS = [
-  { id: "village", ready: true, titleKey: "mapWorldVillage" },
-  { id: "islands", ready: false, titleKey: "mapIslands" },
-] as const;
-
-export type WorldId = (typeof WORLDS)[number]["id"];
-
 /** Server building order placed on the existing island art. */
 export const CITY_BUILDINGS: readonly {
   code: "gray_house" | "blue_house" | "tavern" | "forge" | "chapel" | "mill" | "castle";

@@ -317,6 +317,107 @@ export function renderIsland(img: HTMLImageElement): string {
   return islandUrl;
 }
 
+const GRAY_HI: RGB = [226, 228, 232];
+const GRAY_BODY: RGB = [168, 172, 178];
+const GRAY_SHADE: RGB = [124, 128, 134];
+const GRAY_DEEP: RGB = [90, 94, 100];
+
+let grayUrl: string | null = null;
+
+function stampGray(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  color: RGB,
+  band: "all" | "top" | "belly" | "deep",
+) {
+  const y0 = Math.max(0, Math.floor((cy - ry) / BLOCK) * BLOCK);
+  const y1 = Math.min(height - 1, Math.ceil(cy + ry));
+  const x0 = Math.max(0, Math.floor((cx - rx) / BLOCK) * BLOCK);
+  const x1 = Math.min(width - 1, Math.ceil(cx + rx));
+  for (let y = y0; y <= y1; y += BLOCK) {
+    const dy = (y + BLOCK * 0.5 - cy) / ry;
+    if (band === "top" && dy > -0.02) {
+      continue;
+    }
+    if (band === "belly" && dy < 0.18) {
+      continue;
+    }
+    if (band === "deep" && dy < 0.48) {
+      continue;
+    }
+    for (let x = x0; x <= x1; x += BLOCK) {
+      const dx = (x + BLOCK * 0.5 - cx) / rx;
+      const edge = 0.88 + 0.16 * hash(x >> 2, y >> 2);
+      if (dx * dx + dy * dy > edge) {
+        continue;
+      }
+      for (let oy = 0; oy < BLOCK; oy += 1) {
+        for (let ox = 0; ox < BLOCK; ox += 1) {
+          const px = x + ox;
+          const py = y + oy;
+          if (px < 0 || py < 0 || px >= width || py >= height) {
+            continue;
+          }
+          const i = (py * width + px) * 4;
+          data[i] = color[0];
+          data[i + 1] = color[1];
+          data[i + 2] = color[2];
+          data[i + 3] = 255;
+        }
+      }
+    }
+  }
+}
+
+/** A separate, grayer cloud mass for the locked island to the right of the village. */
+export function renderGrayClouds(): string {
+  if (grayUrl) {
+    return grayUrl;
+  }
+  const width = 480;
+  const height = 340;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return "";
+  }
+  const image = ctx.createImageData(width, height);
+  const data = image.data;
+  const rand = mulberry32(0x6a11e);
+  const lobes: Lobe[] = [];
+  const cx0 = width * 0.5;
+  const cy0 = height * 0.46;
+  for (let i = 0; i < 52; i += 1) {
+    const angle = rand() * Math.PI * 2;
+    const dist = Math.pow(rand(), 0.62);
+    const radius = 26 + rand() * 34;
+    lobes.push({
+      x: cx0 + Math.cos(angle) * dist * width * 0.4,
+      y: cy0 + Math.sin(angle) * dist * height * 0.34,
+      rx: radius * (1.08 + rand() * 0.18),
+      ry: radius * (0.7 + rand() * 0.14),
+    });
+  }
+  lobes.sort((a, b) => a.y - b.y || a.x - b.x);
+  for (let i = 0; i < lobes.length; i += 1) {
+    const lobe = lobes[i];
+    stampGray(data, width, height, lobe.x, lobe.y, lobe.rx, lobe.ry, GRAY_BODY, "all");
+    stampGray(data, width, height, lobe.x, lobe.y + lobe.ry * 0.06, lobe.rx * 0.96, lobe.ry, GRAY_SHADE, "belly");
+    stampGray(data, width, height, lobe.x + lobe.rx * 0.04, lobe.y + lobe.ry * 0.12, lobe.rx * 0.84, lobe.ry * 0.88, GRAY_DEEP, "deep");
+    stampGray(data, width, height, lobe.x - lobe.rx * 0.1, lobe.y - lobe.ry * 0.16, lobe.rx * 0.58, lobe.ry * 0.48, GRAY_HI, "top");
+  }
+  ctx.putImageData(image, 0, 0);
+  grayUrl = canvas.toDataURL("image/png");
+  return grayUrl;
+}
+
 export function renderCloudFog(img: HTMLImageElement, plots: readonly PlotSpot[]): string {
   const key = `${FOG_REV}:${plots.map((plot) => plot.id).join(".")}`;
   const cached = fogCache.get(key);

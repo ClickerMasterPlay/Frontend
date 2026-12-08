@@ -6,7 +6,6 @@ import { ResourceIcon } from "../components/ResourceIcon";
 import {
   CITY_BUILDINGS,
   PLOTS,
-  WORLDS,
   isPlotOpen,
   isPlotOwned,
   nextFogLevel,
@@ -19,10 +18,10 @@ import { formatStones } from "../game/levels";
 import { useSession } from "../session/SessionContext";
 import { useSettings } from "../settings/SettingsContext";
 import { useWallet } from "../wallet/WalletContext";
-import { FOG_H, FOG_PAD_X, FOG_PAD_Y, FOG_REV, FOG_W, renderCloudFog, renderIsland } from "./cloudFog";
+import { FOG_H, FOG_PAD_X, FOG_PAD_Y, FOG_REV, FOG_W, renderCloudFog, renderGrayClouds, renderIsland } from "./cloudFog";
 import "./CityMap.css";
 
-const MIN_SCALE = 0.8;
+const MIN_SCALE = 0.45;
 const MAX_SCALE = 3.6;
 const DRAG_SLOP = 8;
 const PHONE_FOCUS_SCALE = 2.8;
@@ -147,11 +146,12 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
       : [{ id: "gray_house", x: 14, y: 57 }]
     : openPlots;
   const fogGone = serverMode ? Boolean(city?.completed) : nextLevel === null;
-  const worldFinished = serverMode ? Boolean(city?.completed) : owned.includes("castle");
   const openKey = fogSpots.map((plot) => plot.id).join(".");
   const artRef = useRef<HTMLImageElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const farRef = useRef<HTMLDivElement>(null);
+  const [grayUrl] = useState(() => renderGrayClouds());
   const plotsRef = useRef(fogSpots);
   plotsRef.current = fogSpots;
   const [fogUrl, setFogUrl] = useState<string | null>(null);
@@ -183,14 +183,25 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
     if (node && sheet) {
       const sw = sheet.offsetWidth * scale;
       const sh = sheet.offsetHeight * scale;
-      const maxX = Math.max(node.clientWidth * 0.28, (sw - node.clientWidth) / 2 + 24);
-      const maxY = Math.max(node.clientHeight * 0.28, (sh - node.clientHeight) / 2 + 24);
-      x = Math.min(maxX, Math.max(-maxX, x));
-      y = Math.min(maxY, Math.max(-maxY, y));
+      const slackX = Math.max(node.clientWidth * 0.28, (sw - node.clientWidth) / 2 + 24);
+      const slackY = Math.max(node.clientHeight * 0.28, (sh - node.clientHeight) / 2 + 24);
+      const far = farRef.current;
+      const reach = far
+        ? (far.offsetLeft + far.offsetWidth * 0.5 - sheet.offsetWidth * 0.5) * scale + node.clientWidth * 0.16
+        : sheet.offsetWidth * scale;
+      x = Math.min(slackX, Math.max(-Math.max(slackX, reach), x));
+      y = Math.min(slackY, Math.max(-slackY, y));
     }
     const clamped = { x, y, scale };
     live.current = clamped;
     setView(clamped);
+  };
+
+  const zoomBy = (factor: number) => {
+    const current = live.current;
+    const scale = clampScale(current.scale * factor);
+    const ratio = scale / current.scale;
+    commit({ scale, x: current.x * ratio, y: current.y * ratio });
   };
 
   const focusOf = (clientX: number, clientY: number) => {
@@ -434,10 +445,19 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
       return;
     }
     const place = () => {
-      const top = `${Math.ceil(bar.getBoundingClientRect().bottom + 8)}px`;
+      let y = Math.ceil(bar.getBoundingClientRect().bottom + 8);
+      const zoom = root.querySelector<HTMLElement>(".city__zoom");
+      if (zoom) {
+        zoom.style.top = `${y}px`;
+      }
       root.querySelectorAll<HTMLElement>(".city__banner").forEach((node) => {
-        node.style.top = top;
+        node.style.top = `${y}px`;
+        y += node.offsetHeight + 8;
       });
+      const collect = root.querySelector<HTMLElement>(".city__collect");
+      if (collect) {
+        collect.style.top = `${y}px`;
+      }
     };
     place();
     const observer = new ResizeObserver(place);
@@ -447,7 +467,7 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
       observer.disconnect();
       window.removeEventListener("resize", place);
     };
-  }, [nextLevel, serverMode, worldFinished]);
+  }, [nextLevel, serverMode, city]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -635,6 +655,23 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
                 );
               })}
         </div>
+        <p className="city__caption city__caption--here">{t("mapIslandOne")}</p>
+        {grayUrl ? (
+          <div ref={farRef} className="city__far">
+            <img className="city__far-clouds" src={grayUrl} alt="" draggable={false} />
+            <img className="city__far-lock" src="/map/gold-lock.svg" alt="" draggable={false} />
+            <p className="city__far-note">{t("mapInDev")}</p>
+            <p className="city__caption city__caption--far">{t("mapIslandTwo")}</p>
+          </div>
+        ) : null}
+      </div>
+      <div className="city__zoom" onPointerDown={(event) => event.stopPropagation()}>
+        <button type="button" aria-label={t("mapZoomIn")} onClick={() => zoomBy(1.25)}>
+          +
+        </button>
+        <button type="button" aria-label={t("mapZoomOut")} onClick={() => zoomBy(0.8)}>
+          −
+        </button>
       </div>
       {serverMode && selectedBuilding && selectedSpot ? (
         <ServerCard
@@ -661,24 +698,6 @@ export function CityMap({ stoneIndex, stones, diamonds, onBuy, onClose }: CityMa
         <p ref={bannerRef} className="city__next city__banner">
           {t("mapNext")} {nextLevel}
         </p>
-      ) : null}
-      {worldFinished ? (
-        <div className="city__soon city__banner" onPointerDown={(event) => event.stopPropagation()}>
-          <p className="city__soon-title">{t("mapSoon")}</p>
-          <div className="city__worlds">
-            {WORLDS.map((world) => (
-              <button
-                key={world.id}
-                type="button"
-                className={world.id === "village" ? "city__world city__world--on" : "city__world"}
-                aria-pressed={world.id === "village"}
-                disabled={!world.ready}
-              >
-                {t(world.titleKey)}
-              </button>
-            ))}
-          </div>
-        </div>
       ) : null}
       {serverMode && incomeBuilt ? (
         <button

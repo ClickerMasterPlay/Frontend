@@ -1,16 +1,17 @@
 import type { UpgradeId } from "../game/upgrades";
 import "./PixelIcon.css";
 
-const SRC: Record<UpgradeId, string> = {
+const SRC = {
   wood: "/shop/wood.png",
   iron: "/shop/iron.png",
   gold: "/shop/gold.png",
   click: "/shop/click.png",
   auto: "/shop/auto.png",
-};
+  city_pickaxe: "/icons/city-pickaxe.svg",
+} as const;
 
 type PixelIconProps = {
-  kind: UpgradeId;
+  kind: UpgradeId | "city_pickaxe";
   label?: string;
 };
 

@@ -50,7 +50,13 @@ export function ResourceStub() {
                 }
               }}
             >
-              {upgrade ? <PixelIcon kind={upgrade} /> : <span>{productId.slice(0, 2)}</span>}
+              {productId === "city_pickaxe" ? (
+                <PixelIcon kind="city_pickaxe" />
+              ) : upgrade ? (
+                <PixelIcon kind={upgrade} />
+              ) : (
+                <span>{productId.slice(0, 2)}</span>
+              )}
             </button>
           );
         })}
